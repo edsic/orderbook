@@ -25,20 +25,32 @@ function draw() {
   chart.height = Math.round(height * density);
   ctx.setTransform(chart.width / width, 0, 0, chart.height / height, 0, 0);
   const visible = frames.slice(Math.max(0, cursor - historyLength + 1), cursor + 1);
-  let low = Infinity, high = -Infinity, largest = 0;
+  let low = Infinity, high = -Infinity, largestOrder = 0;
+  let closestSteps = Infinity;
   const slices = visible.map((frame, index) => {
-    const levels = [...frame.bids.slice(0, 40).map(level => ({ ...level, side: "bid" })),
-      ...frame.asks.slice(0, 40).map(level => ({ ...level, side: "ask" }))];
-    for (const { price, size } of levels) {
+    const stacks = new Map();
+    for (const [side, orders] of [["bid", frame.bids], ["ask", frame.asks]]) {
+      let levelCount = 0;
+      let previousPrice;
+      for (const { price, size } of orders) {
+        if (price !== previousPrice && ++levelCount > 40) break;
+        previousPrice = price;
+        if (!stacks.has(price)) stacks.set(price, []);
+        stacks.get(price).push({ side, size });
+        largestOrder = Math.max(largestOrder, size);
+      }
+    }
+    const prices = [...stacks.keys()].sort((a, b) => a - b);
+    prices.forEach((price, index) => {
       low = Math.min(low, price);
       high = Math.max(high, price);
-      largest = Math.max(largest, size);
-    }
+      if (index > 0) closestSteps = Math.min(closestSteps, price - prices[index - 1]);
+    });
     if (frame.last !== null) {
       low = Math.min(low, frame.last);
       high = Math.max(high, frame.last);
     }
-    return { z: (index - visible.length + 1) * .31, levels, last: frame.last };
+    return { z: (index - visible.length + 1) * .31, stacks, last: frame.last };
   });
   if (low === Infinity) { low = 0; high = 1; }
   const center = low / 2 + high / 2;
@@ -52,7 +64,7 @@ function draw() {
     const perspective = 23 / (23 - d);
     return [
       width / 2 + (x * cos + (z + 4.5) * sin) * scale * perspective,
-      height * .54 + (-y * .83 + d * .55) * scale * perspective
+      height * .50 + (-y * .83 + d * .55) * scale * perspective
     ];
   }
 
@@ -78,20 +90,30 @@ function draw() {
   for (let x = -6; x <= 6; x += 1) path([[x, 0, -9], [x, 0, .28]], "#303842");
   for (let z = 0; z >= -9; z -= 1) path([[-6.25, 0, z], [6.25, 0, z]], "#303842");
 
-  const bars = slices.flatMap(({ z, levels }) => levels.map(level => ({ ...level, x: plan(level.price), z })));
-  bars.sort((a, b) => depth(a.x, a.z) - depth(b.x, b.z));
+  const columns = slices.flatMap(({ z, stacks }) =>
+    Array.from(stacks, ([price, orders]) => ({ x: plan(price), z, orders })));
+  columns.sort((a, b) => depth(a.x, a.z) - depth(b.x, b.z));
+  const largestStack = columns.reduce((largest, { orders }) =>
+    Math.max(largest, orders.reduce((total, { size }) => total + size / largestOrder, 0)), 0);
+  const halfWidth = Number.isFinite(closestSteps) && radius > 0
+    ? Math.min(.24, closestSteps / radius * 2.4) : .24;
   const bidColors = ["#279879", "#155745", "#75efbf"];
   const askColors = ["#bd674d", "#773c32", "#ffab83"];
-  for (const bar of bars) {
-    const { x, z, side, size } = bar;
-    const y = size / largest * 3.25;
-    const left = x - .13, right = x + .13, back = z - .09, front = z + .09;
+  for (const { x, z, orders } of columns) {
+    const left = x - halfWidth, right = x + halfWidth, back = z - .09, front = z + .09;
     const edge = angle < 0 ? right : left;
-    const colors = side === "bid" ? bidColors : askColors;
     ctx.globalAlpha = .43 + .57 * (1 + z / 9);
-    path([[edge, 0, back], [edge, 0, front], [edge, y, front], [edge, y, back]], colors[1], true);
-    path([[left, 0, front], [right, 0, front], [right, y, front], [left, y, front]], colors[0], true);
-    path([[left, y, back], [right, y, back], [right, y, front], [left, y, front]], colors[2], true);
+    let base = 0;
+    for (const { side, size } of orders) {
+      const blockHeight = (size / largestOrder) / largestStack * 3.25;
+      const top = base + blockHeight;
+      const y = top - Math.min(.035, blockHeight * .18);
+      const colors = side === "bid" ? bidColors : askColors;
+      path([[edge, base, back], [edge, base, front], [edge, y, front], [edge, y, back]], colors[1], true);
+      path([[left, base, front], [right, base, front], [right, y, front], [left, y, front]], colors[0], true);
+      path([[left, y, back], [right, y, back], [right, y, front], [left, y, front]], colors[2], true);
+      base = top;
+    }
   }
   ctx.globalAlpha = 1;
   ctx.lineWidth = 2;
@@ -110,13 +132,38 @@ function draw() {
   }
   path(run, "#f0f1f5");
 
-  ctx.font = "13px monospace";
-  ctx.fillStyle = "#abb0bf";
+  const axisZ = .58;
+  const current = slices[slices.length - 1];
+  const ticks = [...current.stacks.keys()].sort((a, b) => a - b);
+  if (!ticks.length && current.last !== null) ticks.push(current.last);
+  if (!ticks.length) return;
+
+  ctx.lineWidth = 1;
+  path([[plan(ticks[0]), 0, axisZ], [plan(ticks[ticks.length - 1]), 0, axisZ]], "#687282");
+  ctx.font = "12px monospace";
+  ctx.fillStyle = "#d1d5de";
   ctx.textAlign = "center";
-  const ticks = high === low ? [low] : [low, center, high];
-  for (const price of ticks) {
-    const [x, y] = project(plan(price), 0, .58);
-    ctx.fillText(priceLabel.format(price), x, y + 15);
+  const frame = frames[cursor];
+  const bestBid = frame.bids[0]?.price;
+  const bestAsk = frame.asks[0]?.price;
+  const labels = ticks.map(price => {
+    const x = plan(price);
+    path([[x, 0, axisZ], [x, -.08, axisZ]], "#abb0bf");
+    const [screenX, screenY] = project(x, 0, axisZ);
+    const label = priceLabel.format(price);
+    const half = ctx.measureText(label).width / 2 + 3;
+    return { screenX, screenY, label, half, best: price === bestBid || price === bestAsk };
+  });
+  labels.sort((a, b) => Number(b.best) - Number(a.best) || a.screenX - b.screenX);
+  const rows = [[], []];
+  for (const { screenX, screenY, label, half } of labels) {
+    const left = screenX - half;
+    const right = screenX + half;
+    if (left < 0 || right > width) continue;
+    const row = rows.findIndex(intervals => intervals.every(([start, end]) => right < start || left > end));
+    if (row < 0) continue;
+    rows[row].push([left, right]);
+    ctx.fillText(label, screenX, screenY + 15 + row * 14);
   }
 }
 

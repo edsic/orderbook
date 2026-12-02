@@ -107,14 +107,90 @@ const SnapshotData = (() => {
   }
 
   function sample() {
-    return Array.from({ length: 150 }, (_, index) => {
-      const mid = 100 + Math.round((Math.sin(index / 11) * 1.2 + Math.sin(index / 27) * 2.4) * 4) / 4;
-      const side = sign => Array.from({ length: 10 }, (_, level) => {
-        const wave = Math.sin(level * 1.8 + index * .16 + sign) ** 2;
-        const ridge = Math.exp(-((level - 4 - Math.sin(index / 10)) ** 2) / 4);
-        return { price: mid + sign * (level + 1) * .25, size: 3 + 22 * wave + 35 * ridge };
-      });
-      return { index, timestamp: Date.UTC(2025, 0, 1, 9, 30, index), bids: side(-1), asks: side(1), last: mid + (index % 2 ? .25 : -.25) };
+    // Seed the simulation so replay and Restore sample use the same session.
+    let seed = 142879;
+    function random() {
+      seed = (Math.imul(1664525, seed) + 1013904223) >>> 0;
+      return seed / 2 ** 32;
+    }
+    function orderSize() {
+      const typical = 1 + Math.floor(-Math.log(1 - random()) * 6);
+      return random() < .04 ? typical + 20 + Math.floor(random() * 35) : typical;
+    }
+
+    // Work in integer ticks and keep resting orders in time priority.
+    const origin = 10000;
+    const sides = [
+      { step: -1, queues: new Map([[origin - 1, [3, 9, 5]]]) },
+      { step: 1, queues: new Map([[origin, [7, 4, 12]]]) }
+    ];
+    const best = ({ step, queues }) => step * Math.min(...Array.from(queues.keys(), tick => tick * step));
+    function maintainDepth(side) {
+      const quote = best(side);
+      for (const tick of side.queues.keys()) {
+        if ((tick - quote) * side.step >= 9) side.queues.delete(tick);
+      }
+      for (let distance = 1; distance < 9; distance++) {
+        const tick = quote + side.step * distance;
+        if (!side.queues.has(tick) && (distance === 1 || random() < .47)) {
+          const count = 1 + Math.floor(random() * 4);
+          side.queues.set(tick, Array.from({ length: count }, orderSize));
+        }
+      }
+    }
+    sides.forEach(maintainDepth);
+
+    function updateQuotes(side, opposite) {
+      const quote = best(side);
+      const spread = (quote - best(opposite)) * side.step;
+      const tick = spread > 1 && random() < .55
+        ? quote - side.step
+        : quote + side.step * Math.floor(random() ** 2 * 9);
+      const queue = side.queues.get(tick) ?? [];
+      if (queue.length && random() < .46) {
+        queue.splice(Math.floor(random() * queue.length), 1);
+      } else {
+        queue.push(orderSize());
+      }
+      if (queue.length) side.queues.set(tick, queue);
+      else side.queues.delete(tick);
+      maintainDepth(side);
+    }
+
+    let last = origin;
+    function trade(side, remaining) {
+      while (remaining > 0 && side.queues.size > 1) {
+        const tick = best(side);
+        const queue = side.queues.get(tick);
+        const filled = Math.min(remaining, queue[0]);
+        last = tick;
+        remaining -= filled;
+        queue[0] -= filled;
+        if (queue[0] === 0) queue.shift();
+        if (!queue.length) side.queues.delete(tick);
+      }
+      maintainDepth(side);
+    }
+
+    const orders = side => [...side.queues]
+      .sort(([a], [b]) => (a - b) * side.step)
+      .flatMap(([tick, queue]) => queue.map(size => ({ price: tick / 100, size })));
+    return Array.from({ length: 300 }, (_, index) => {
+      const events = Math.floor(random() * 6);
+      for (let event = 0; event < events; event++) {
+        if (random() < .34) {
+          const mid = (best(sides[0]) + best(sides[1])) / 2;
+          const buyChance = .5 - Math.max(-.3, Math.min(.3, (mid - origin) / 100));
+          trade(random() < buyChance ? sides[1] : sides[0], orderSize());
+        } else {
+          const side = random() < .5 ? 0 : 1;
+          updateQuotes(sides[side], sides[1 - side]);
+        }
+      }
+      return {
+        index, timestamp: Date.UTC(2025, 0, 2, 14, 30, index),
+        bids: orders(sides[0]), asks: orders(sides[1]), last: last / 100
+      };
     });
   }
   return { parse, sample };
