@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Depth Lab — Order Book Replay</title>
+<link rel="stylesheet" href="style.css">
+<script defer src="data.js"></script>
+<script defer src="app.js"></script>
+</head>
+<body>
+<main>
+<header>
+  <div><p class="eyebrow">MARKET MICROSTRUCTURE</p><h1>Depth Lab<span>.</span></h1><p class="subtitle">Explore liquidity across price and time.</p></div>
+  <label class="import">Import snapshots<input id="file" type="file" accept=".csv,.json,.ndjson,.jsonl"></label>
+</header>
+<section class="instrument" aria-label="Order book replay">
+  <div class="metrics">
+    <div><small>DATASET</small><strong id="source">Synthetic session</strong></div>
+    <div><small>BEST BID</small><strong id="bid" class="bid"></strong></div>
+    <div><small>BEST ASK</small><strong id="ask" class="ask"></strong></div>
+    <div><small>SPREAD</small><strong id="spread"></strong></div>
+    <div><small>LAST PRICE</small><strong id="last"></strong></div>
+  </div>
+  <div class="stage">
+    <canvas id="chart" role="img" aria-label="3D market depth. Bar height shows quantity, horizontal position shows price, and rows recede into history."></canvas>
+    <div class="legend"><span class="bid">■ Bids</span><span class="ask">■ Asks</span><span>━ Last price</span></div>
+    <button id="reset" type="button">Reset view</button>
+    <div class="hint">Drag to orbit · Scroll to zoom</div>
+  </div>
+  <div class="transport">
+    <button id="play" type="button">Play</button>
+    <input id="timeline" type="range" min="0" value="0" aria-label="Replay position">
+    <output id="position"></output>
+    <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
+  </div>
+</section>
+<p id="status" role="status">Sample data loaded. Choose Import snapshots to replay your own data.</p>
+<details>
+  <summary>Input formats and examples</summary>
+  <p><strong>JSON or NDJSON.</strong> Use a JSON array of snapshots or one snapshot per line. Each snapshot needs <code>bids</code> and <code>asks</code>. Levels can be <code>[price, size]</code> pairs or <code>{ "price": 100, "size": 5 }</code> objects. Optional <code>timestamp</code> accepts ISO 8601 or Unix milliseconds. Optional <code>last</code> supplies the last traded price.</p>
+  <pre>[{"timestamp":"2025-01-01T09:30:00Z","last":100.5,"bids":[[100,5]],"asks":[[101,3]]}]</pre>
+  <p><strong>CSV.</strong> Use one row per price level. Rows with the same timestamp form a snapshot. Side is <code>bid</code> or <code>ask</code>. The <code>last</code> column is optional.</p>
+  <pre>timestamp,side,price,size,last
+2025-01-01T09:30:00Z,bid,100,5,100.5
+2025-01-01T09:30:00Z,ask,101,3,100.5</pre>
+  <button id="sample" type="button">Restore sample</button>
+</details>
+</main>
+</body>
+</html>

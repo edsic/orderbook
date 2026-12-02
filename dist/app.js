@@ -1,0 +1,224 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const chart = byId("chart");
+const ctx = chart.getContext("2d");
+const timeline = byId("timeline");
+const play = byId("play");
+const priceLabel = new Intl.NumberFormat(undefined, { maximumFractionDigits: 10 });
+const historyLength = 30;
+const initialAngle = -.42;
+let frames = [];
+let cursor = 0;
+let timer;
+let angle = initialAngle;
+let zoom = 1;
+let dragX;
+let importRevision = 0;
+
+function draw() {
+  const width = chart.clientWidth;
+  const height = chart.clientHeight;
+  if (!width || !height) return;
+  const density = Math.min(devicePixelRatio || 1, 2);
+  chart.width = Math.round(width * density);
+  chart.height = Math.round(height * density);
+  ctx.setTransform(chart.width / width, 0, 0, chart.height / height, 0, 0);
+  const visible = frames.slice(Math.max(0, cursor - historyLength + 1), cursor + 1);
+  let low = Infinity, high = -Infinity, largest = 0;
+  const slices = visible.map((frame, index) => {
+    const levels = [...frame.bids.slice(0, 40).map(level => ({ ...level, side: "bid" })),
+      ...frame.asks.slice(0, 40).map(level => ({ ...level, side: "ask" }))];
+    for (const { price, size } of levels) {
+      low = Math.min(low, price);
+      high = Math.max(high, price);
+      largest = Math.max(largest, size);
+    }
+    if (frame.last !== null) {
+      low = Math.min(low, frame.last);
+      high = Math.max(high, frame.last);
+    }
+    return { z: (index - visible.length + 1) * .31, levels, last: frame.last };
+  });
+  if (low === Infinity) { low = 0; high = 1; }
+  const center = low / 2 + high / 2;
+  const radius = high / 2 - low / 2;
+  const plan = price => radius === 0 ? 0 : (price - center) / radius * 6;
+  const scale = Math.min(width / 17, height / 9.5) * zoom;
+  const sin = Math.sin(angle), cos = Math.cos(angle);
+  const depth = (x, z) => -x * sin + (z + 4.5) * cos;
+  function project(x, y, z) {
+    const d = depth(x, z);
+    const perspective = 23 / (23 - d);
+    return [
+      width / 2 + (x * cos + (z + 4.5) * sin) * scale * perspective,
+      height * .54 + (-y * .83 + d * .55) * scale * perspective
+    ];
+  }
+
+  function path(points, color, fill = false) {
+    if (!points.length) return;
+    ctx.beginPath();
+    points.forEach(([x, y, z], index) => {
+      const point = project(x, y, z);
+      if (index === 0) ctx.moveTo(...point);
+      else ctx.lineTo(...point);
+    });
+    if (fill) {
+      ctx.closePath();
+      ctx.fillStyle = color;
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = color;
+      ctx.stroke();
+    }
+  }
+
+  ctx.lineWidth = 1;
+  for (let x = -6; x <= 6; x += 1) path([[x, 0, -9], [x, 0, .28]], "#303842");
+  for (let z = 0; z >= -9; z -= 1) path([[-6.25, 0, z], [6.25, 0, z]], "#303842");
+
+  const bars = slices.flatMap(({ z, levels }) => levels.map(level => ({ ...level, x: plan(level.price), z })));
+  bars.sort((a, b) => depth(a.x, a.z) - depth(b.x, b.z));
+  const bidColors = ["#279879", "#155745", "#75efbf"];
+  const askColors = ["#bd674d", "#773c32", "#ffab83"];
+  for (const bar of bars) {
+    const { x, z, side, size } = bar;
+    const y = size / largest * 3.25;
+    const left = x - .13, right = x + .13, back = z - .09, front = z + .09;
+    const edge = angle < 0 ? right : left;
+    const colors = side === "bid" ? bidColors : askColors;
+    ctx.globalAlpha = .43 + .57 * (1 + z / 9);
+    path([[edge, 0, back], [edge, 0, front], [edge, y, front], [edge, y, back]], colors[1], true);
+    path([[left, 0, front], [right, 0, front], [right, y, front], [left, y, front]], colors[0], true);
+    path([[left, y, back], [right, y, back], [right, y, front], [left, y, front]], colors[2], true);
+  }
+  ctx.globalAlpha = 1;
+  ctx.lineWidth = 2;
+  let run = [];
+  for (const slice of slices) {
+    if (slice.last === null) {
+      path(run, "#f0f1f5");
+      run = [];
+      continue;
+    }
+    const point = [plan(slice.last), .22, slice.z];
+    run.push(point);
+    const [x, y] = project(...point);
+    ctx.fillStyle = "#f0f1f5";
+    ctx.fillRect(x - 2, y - 2, 4, 4);
+  }
+  path(run, "#f0f1f5");
+
+  ctx.font = "13px monospace";
+  ctx.fillStyle = "#abb0bf";
+  ctx.textAlign = "center";
+  const ticks = high === low ? [low] : [low, center, high];
+  for (const price of ticks) {
+    const [x, y] = project(plan(price), 0, .58);
+    ctx.fillText(priceLabel.format(price), x, y + 15);
+  }
+}
+
+function show() {
+  const frame = frames[cursor];
+  const bid = frame.bids[0]?.price;
+  const ask = frame.asks[0]?.price;
+  const display = value => value == null ? "—" : priceLabel.format(value);
+  byId("bid").textContent = display(bid);
+  byId("ask").textContent = display(ask);
+  byId("spread").textContent = display(bid === undefined || ask === undefined ? null : ask - bid);
+  byId("last").textContent = display(frame.last);
+  timeline.value = cursor;
+  const position = (cursor + 1) + " / " + frames.length;
+  byId("position").textContent = position;
+  timeline.setAttribute("aria-valuetext", frame.timestamp === null ? position : new Date(frame.timestamp).toISOString());
+  draw();
+}
+
+function stop() {
+  clearInterval(timer);
+  timer = undefined;
+  play.textContent = "Play";
+}
+
+function start() {
+  stop();
+  if (frames.length < 2) return;
+  if (cursor === frames.length - 1) {
+    cursor = 0;
+    show();
+  }
+  play.textContent = "Pause";
+  timer = setInterval(() => {
+    cursor++;
+    show();
+    if (cursor === frames.length - 1) stop();
+  }, 1000 / Number(byId("speed").value));
+}
+
+function load(records, label, position = 0) {
+  stop();
+  frames = records;
+  cursor = position;
+  timeline.max = frames.length - 1;
+  timeline.disabled = play.disabled = frames.length < 2;
+  byId("source").textContent = label;
+  show();
+}
+
+function setStatus(message, error = false) {
+  byId("status").textContent = message;
+  byId("status").classList.toggle("error", error);
+}
+
+play.addEventListener("click", () => timer ? stop() : start());
+byId("speed").addEventListener("change", () => { if (timer) start(); });
+timeline.addEventListener("input", () => {
+  cursor = Number(timeline.value);
+  if (cursor === frames.length - 1) stop();
+  show();
+});
+byId("file").addEventListener("change", async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  event.target.value = "";
+  const revision = ++importRevision;
+  try {
+    const content = await file.text();
+    if (revision !== importRevision) return;
+    const records = SnapshotData.parse(content, file.name);
+    load(records, file.name);
+    setStatus("Loaded " + records.length + " snapshots. Replay advances one snapshot per second at 1×.");
+  } catch (error) {
+    if (revision === importRevision) setStatus("Import failed. " + error.message, true);
+  }
+});
+byId("sample").addEventListener("click", () => {
+  importRevision++;
+  load(SnapshotData.sample(), "Synthetic session", historyLength - 1);
+  setStatus("Sample data loaded. Choose Import snapshots to replay your own data.");
+});
+byId("reset").addEventListener("click", () => {
+  angle = initialAngle;
+  zoom = 1;
+  draw();
+});
+chart.addEventListener("pointerdown", event => {
+  chart.setPointerCapture(event.pointerId);
+  dragX = event.clientX;
+});
+chart.addEventListener("pointermove", event => {
+  if (dragX === undefined) return;
+  angle = Math.max(-1.1, Math.min(1.1, angle + (event.clientX - dragX) * .008));
+  dragX = event.clientX;
+  draw();
+});
+chart.addEventListener("lostpointercapture", () => { dragX = undefined; });
+chart.addEventListener("wheel", event => {
+  event.preventDefault();
+  zoom = Math.max(.5, Math.min(2, zoom * Math.exp(-event.deltaY * .001)));
+  draw();
+}, { passive: false });
+load(SnapshotData.sample(), "Synthetic session", historyLength - 1);
+new ResizeObserver(draw).observe(chart);
