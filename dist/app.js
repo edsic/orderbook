@@ -42,6 +42,13 @@ function resetCamera(frame) {
   priceRadius = Math.max(width * 1.7, (frame.tickSize ?? 0) * 8) || Math.abs(cameraPrice) * .01 || 1;
 }
 
+function snapshotTime(frame) {
+  const milliseconds = frame.marketSecond == null ? frame.timestamp : frame.marketSecond * 1000;
+  if (milliseconds == null) return "";
+  const clock = new Date(milliseconds).toISOString();
+  return clock.endsWith(".000Z") ? clock.slice(11, 19) : clock.slice(11, 23);
+}
+
 function draw(scrollOffset = 0) {
   if (!frames.length) return;
   const started = performance.now();
@@ -229,6 +236,7 @@ function draw(scrollOffset = 0) {
   });
   labels.sort((a, b) => Number(b.best) - Number(a.best) || a.screenX - b.screenX);
   const rows = [[], []];
+  const labelBounds = [];
   for (const { screenX, screenY, label, half } of labels) {
     const left = screenX - half;
     const right = screenX + half;
@@ -236,7 +244,36 @@ function draw(scrollOffset = 0) {
     const row = rows.findIndex(intervals => intervals.every(([start, end]) => right < start || left > end));
     if (row < 0) continue;
     rows[row].push([left, right]);
-    ctx.fillText(label, screenX, screenY + 15 + row * 14);
+    const baseline = screenY + 15 + row * 14;
+    ctx.fillText(label, screenX, baseline);
+    labelBounds.push({ left, right, top: baseline - 12, bottom: baseline + 3 });
+  }
+  const side = angle <= 0 ? -1 : 1;
+  const timeAxisX = side * 6.25;
+  const oldestZ = slices[0].z;
+  path([[timeAxisX, 0, oldestZ], [timeAxisX, 0, current.z]], "#687282");
+  ctx.font = "11px monospace";
+  ctx.textAlign = "left";
+  for (let index = slices.length - 1; index >= 0; index--) {
+    const label = snapshotTime(visible[index]);
+    if (!label) continue;
+
+    const { z } = slices[index];
+    const tickX = timeAxisX + side * .15;
+    path([[timeAxisX, 0, z], [tickX, 0, z]], "#8996a6");
+    const [x, y] = project(tickX, 0, z);
+    if (x < 0 || x > width) continue;
+    const textWidth = ctx.measureText(label).width;
+    const anchor = side === 1 ? x + 4 : x - 4 - textWidth;
+    const textX = Math.max(4, Math.min(width - textWidth - 4, anchor));
+    const baseline = y + 4;
+    const bounds = { left: textX - 2, right: textX + textWidth + 2, top: baseline - 11, bottom: baseline + 4 };
+    if (bounds.top < 0 || bounds.bottom > height || labelBounds.some(other =>
+      bounds.left < other.right && bounds.right > other.left &&
+      bounds.top < other.bottom && bounds.bottom > other.top)) continue;
+
+    ctx.fillText(label, textX, baseline);
+    labelBounds.push(bounds);
   }
   const elapsed = performance.now() - started;
   slowFrames = elapsed > 30 ? slowFrames + 1 : 0;
@@ -269,8 +306,7 @@ function show() {
   byId("spread").textContent = display(bid === undefined || ask === undefined ? null : ask - bid);
   byId("last").textContent = display(frame.last);
   timeline.value = cursor;
-  const marketClock = frame.marketSecond == null ? "" :
-    new Date(frame.marketSecond * 1000).toISOString().slice(11, 19);
+  const marketClock = frame.marketSecond == null ? "" : snapshotTime(frame);
   const position = marketClock || (cursor + 1) + " / " + frames.length;
   byId("position").textContent = position;
   timeline.setAttribute("aria-valuetext", frame.timestamp === null ? position : new Date(frame.timestamp).toISOString());

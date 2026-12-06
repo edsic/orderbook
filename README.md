@@ -1,6 +1,6 @@
 # Depth Lab
 
-Depth Lab replays an order book in 3D. Each resting order is a block whose height represents its size. Orders at the same price stack vertically, and recent snapshots recede into the chart. The front axis marks the current snapshot’s prices and shows labels where space permits.
+Depth Lab replays an order book in 3D. Each resting order is a block whose height represents its size. Orders at the same price stack vertically, and recent snapshots recede into the chart. The front axis marks the current snapshot’s prices and the depth axis labels snapshot times where space permits. Timestamps use UTC for simulation, imports, and live snapshots, and the source market clock for the bundled historical replay.
 
 Depth Lab opens with five minutes of simulated order arrivals, cancellations, and fills on a 0.01 price grid. In **Replay and chart settings**, switch to **Historical market data** to replay a bundled Level-2 session with 12,467 one-second records. Historical depth is aggregated by price. Trade blocks show active buys and sells along the midpoint, with size indicating executed volume. The white line tracks the last trade price.
 
@@ -15,6 +15,17 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory dist
 Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. Press `Ctrl+C` in the terminal to stop the server.
 
 You can also open `dist/index.html` directly in your browser. Both built-in sources work offline. Historical replay requires a browser with `DecompressionStream` support.
+
+## Run with Docker
+
+With Docker running, build and start the container from the repository root.
+
+```sh
+docker build -t depth-lab .
+docker run --rm -p 127.0.0.1:8000:80 depth-lab
+```
+
+Open [http://127.0.0.1:8000](http://127.0.0.1:8000) in your browser. Press `Ctrl+C` to stop the container. The image serves the files in `dist/` using NGINX on Alpine.
 
 ## Controls
 

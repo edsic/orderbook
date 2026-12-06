@@ -77,7 +77,7 @@ test("orders at the same price render as separate, vertically stacked blocks", (
   assert.equal(blocks[0][0][0], blocks[1][0][0]);
   assert.ok(blocks[1][0][1] < blocks[0][3][1]);
   assert.ok(blocks[1][0][1] - blocks[1][3][1] > blocks[0][0][1] - blocks[0][3][1]);
-  assert.deepEqual(labels, ["100", "100.01"]);
+  assert.deepEqual(labels, ["100", "100.01", "00:00:00"]);
 });
 
 test("the visible price limit retains every order at an included price", () => {
@@ -122,12 +122,14 @@ test("the demo is reproducible and maintains valid two-sided books on the tick g
 });
 
 test("the historical source loads offline, seeks and plays on the source market clock", async () => {
-  const { run, elements, tick } = runApp();
+  const { run, elements, labels, tick } = runApp();
+  labels.length = 0;
   await run('window.OrderBook3D.setSource("real")');
   assert.equal(run("frames.length"), 12467);
   assert.equal(run("frames[cursor].tickSize"), .2);
   assert.ok(run("frames.some(frame => frame.trades.length)"));
   assert.match(elements.get("position").textContent, /^\d\d:\d\d:\d\d$/);
+  assert.ok(labels.includes(elements.get("position").textContent));
   run("window.OrderBook3D.seek(50); window.OrderBook3D.setSpeed(2); togglePlayback()");
   tick(0);
   tick(500);
@@ -181,4 +183,24 @@ test("standalone HTML contains the styles, license, and working offline replay",
   const { run } = runApp(scripts);
   await run('window.OrderBook3D.setSource("real")');
   assert.equal(run("frames.length"), 12467);
+});
+
+test("the depth axis places recorded UTC times on historical slices and skips untimed frames", () => {
+  const { run, labels } = runApp();
+  labels.length = 0;
+  run(`load(SnapshotData.parse(JSON.stringify(Array.from({ length: 30 }, (_, index) => ({
+    timestamp: index === 0 ? "2025-01-02T09:20:00+01:00" :
+      index === 29 ? "2025-01-02T09:25:00.123+01:00" : null,
+    bids: [[100, 2]], asks: [[101, 3]]
+  }))), "frames.json"), "Imported replay", 29)`);
+  assert.deepEqual(labels.filter(label => label.includes(":")), ["08:25:00.123", "08:20:00"]);
+});
+
+test("the latest timestamp fits on the depth axis at phone width", () => {
+  const { run, labels, elements } = runApp();
+  elements.get("chart").clientWidth = 320;
+  elements.get("chart").clientHeight = 340;
+  labels.length = 0;
+  run("draw()");
+  assert.ok(labels.includes("14:30:29"));
 });
