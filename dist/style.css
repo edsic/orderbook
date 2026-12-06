@@ -22,9 +22,8 @@ strong{font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .stage{position:relative;height:clamp(340px,57vh,650px);background:radial-gradient(ellipse at 50% 65%,#202730,#11141a 73%)}
 canvas{width:100%;height:100%;display:block;cursor:grab;touch-action:none}
 canvas:active{cursor:grabbing}
-.legend,.hint,#reset{position:absolute}
+.legend,.hint{position:absolute}
 .legend{top:15px;left:15px;display:flex;gap:14px;flex-wrap:wrap;font-size:.875rem;pointer-events:none}
-#reset{right:15px;top:12px;font-size:.875rem}
 .hint{bottom:12px;left:15px;color:var(--muted);font-size:.875rem;pointer-events:none}
 .transport{display:grid;grid-template-columns:auto 1fr auto auto;align-items:center;gap:14px;padding:13px 16px;border-top:1px solid var(--line)}
 #timeline{width:100%;min-width:0;accent-color:var(--bid)}
@@ -33,3 +32,16 @@ canvas:active{cursor:grabbing}
 details{padding:14px 18px}summary{cursor:pointer;font-weight:600}details p{margin-top:14px}
 pre{overflow:auto;background:var(--bg);padding:12px;border-radius:6px}
 @media(max-width:620px){.metrics{grid-template-columns:repeat(2,1fr)}.metrics div:first-child{grid-column:1/-1}.metrics div{border-top:1px solid var(--line)}.legend{max-width:56%;gap:6px 10px}.transport{gap:8px;padding:10px}.hint{font-size:.8rem}}
+.view-actions,.performance{position:absolute;right:15px}
+.view-actions{top:12px;display:flex;gap:5px}
+.view-actions button{padding:6px 9px;font-size:.8rem}
+.legend{max-width:calc(100% - 220px)}
+.trade-buy{color:#adf476}.trade-sell{color:#ff7589}
+.performance{bottom:12px;color:var(--muted);font:12px monospace}
+.settings{border-width:1px 0 0;border-radius:0}
+.settings-grid{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;margin-top:12px}
+.settings-grid label{display:flex;align-items:center;gap:6px;font-size:.875rem}
+.settings-grid select{padding:5px 8px}
+.instrument:fullscreen{display:flex;flex-direction:column}
+.instrument:fullscreen .stage{flex:1;min-height:0}
+@media(max-width:620px){.legend{max-width:calc(100% - 110px)}.view-actions{flex-direction:column}.hint{max-width:60%}}

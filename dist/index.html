@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Depth Lab — Order Book Replay</title>
 <link rel="stylesheet" href="style.css">
+<script defer src="history.js"></script>
 <script defer src="data.js"></script>
 <script defer src="app.js"></script>
 </head>
@@ -14,7 +15,7 @@
   <div><p class="eyebrow">MARKET MICROSTRUCTURE</p><h1>Depth Lab<span>.</span></h1><p class="subtitle">Explore liquidity across price and time.</p></div>
   <label class="import">Import snapshots<input id="file" type="file" accept=".csv,.json,.ndjson,.jsonl"></label>
 </header>
-<section class="instrument" aria-label="Order book replay">
+<section id="instrument" class="instrument" aria-label="Order book replay">
   <div class="metrics">
     <div><small>DATASET</small><strong id="source">Synthetic session</strong></div>
     <div><small>BEST BID</small><strong id="bid" class="bid"></strong></div>
@@ -24,9 +25,10 @@
   </div>
   <div class="stage">
     <canvas id="chart" role="img" aria-label="3D market depth. Each resting order is a block whose height shows size. The front axis shows prices, and rows recede into history."></canvas>
-    <div class="legend"><span class="bid">■ Bids</span><span class="ask">■ Asks</span><span>━ Last price</span></div>
-    <button id="reset" type="button">Reset view</button>
-    <div class="hint">Drag to orbit · Scroll to zoom</div>
+    <div class="legend"><span class="bid">■ Bids</span><span class="ask">■ Asks</span><span>━ Last price</span><span class="trade-buy">◆ Active buy</span><span class="trade-sell">◆ Active sell</span></div>
+    <div class="view-actions"><button id="reset" type="button">Reset view</button><button id="fullscreen" type="button">Full screen</button></div>
+    <div class="hint">Drag to orbit · Scroll or pinch to zoom</div>
+    <output id="performance" class="performance" hidden></output>
   </div>
   <div class="transport">
     <button id="play" type="button">Play</button>
@@ -34,11 +36,23 @@
     <output id="position"></output>
     <select id="speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option></select>
   </div>
+  <details class="settings">
+    <summary>Replay and chart settings</summary>
+    <div class="settings-grid">
+      <label>Source <select id="dataset"><option value="sim">Simulation</option><option value="real">Historical market data</option><option value="import" disabled>Imported file</option><option value="live">Live snapshots</option></select></label>
+      <label>History <select id="history"><option value="10">10 s</option><option value="20">20 s</option><option value="30" selected>30 s</option><option value="45">45 s</option><option value="60">60 s</option></select></label>
+      <label>Scrolling <select id="scroll"><option value="smooth">Smooth</option><option value="step">Step</option></select></label>
+      <label><input id="follow" type="checkbox" checked> Follow price</label>
+      <label><input id="glow" type="checkbox" checked> Glow</label>
+      <label><input id="reflection" type="checkbox" checked> Floor reflection</label>
+      <label><input id="show-performance" type="checkbox"> Render stats</label>
+    </div>
+  </details>
 </section>
 <p id="status" role="status">Sample data loaded. Choose Import snapshots to replay your own data.</p>
 <details>
   <summary>Input formats and examples</summary>
-  <p><strong>JSON or NDJSON.</strong> Use a JSON array of snapshots or one snapshot per line. Each snapshot needs <code>bids</code> and <code>asks</code>. Entries can be <code>[price, size]</code> pairs or <code>{ "price": 100, "size": 5 }</code> objects. Optional <code>timestamp</code> accepts ISO 8601 or Unix milliseconds. Optional <code>last</code> supplies the last traded price.</p>
+  <p><strong>JSON or NDJSON.</strong> Use a JSON array of snapshots or one snapshot per line. Each snapshot needs <code>bids</code> and <code>asks</code>. Entries can be <code>[price, size]</code> pairs or <code>{ "price": 100, "size": 5 }</code> objects. Optional <code>timestamp</code> accepts ISO 8601 or Unix milliseconds. Optional <code>last</code> supplies the last traded price. Add <code>trades</code> with <code>price</code>, <code>size</code>, and <code>side</code> (<code>buy</code> or <code>sell</code>) to display executions.</p>
   <pre>[{"timestamp":"2025-01-01T09:30:00Z","last":100.5,"bids":[[100,5],[100,2]],"asks":[[101,3]]}]</pre>
   <p><strong>CSV.</strong> Use one row per order. Repeated prices form a stack of separate blocks. Rows with the same timestamp form a snapshot. Side is <code>bid</code> or <code>ask</code>. The <code>last</code> column is optional.</p>
   <pre>timestamp,side,price,size,last

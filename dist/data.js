@@ -18,7 +18,7 @@ const SnapshotData = (() => {
     }).filter(level => level.size > 0).sort((a, b) => side === "bids" ? b.price - a.price : a.price - b.price);
   }
 
-  function normalize(snapshot, index) {
+  function normalize(snapshot, index, marketSecond = null) {
     if (!snapshot || typeof snapshot !== "object") throw new Error("Expected a snapshot object");
     const bids = levels(snapshot.bids, "bids");
     const asks = levels(snapshot.asks, "asks");
@@ -27,7 +27,19 @@ const SnapshotData = (() => {
       ? Date.parse(rawTime) : number(rawTime, "timestamp");
     if (timestamp !== null && !Number.isFinite(new Date(timestamp).getTime())) throw new Error("Invalid timestamp");
     const last = snapshot.last == null ? null : number(snapshot.last, "last");
-    return { timestamp, index, bids, asks, last };
+    const mid = snapshot.mid == null ? null : number(snapshot.mid, "mid");
+    const tickSize = snapshot.tickSize == null ? null : number(snapshot.tickSize, "tick size");
+    if (tickSize !== null && tickSize <= 0) throw new Error("Tick size must be positive");
+    const trades = snapshot.trades ?? [];
+    if (!Array.isArray(trades)) throw new Error("Trades must be an array");
+    const executions = trades.map(trade => {
+      if (!["buy", "sell"].includes(trade?.side)) throw new Error("Trade side must be buy or sell");
+      const price = number(trade.price, "trade price");
+      const size = number(trade.size, "trade size");
+      if (size <= 0) throw new Error("Trade size must be positive");
+      return { price, size, side: trade.side };
+    });
+    return { timestamp, index, marketSecond, bids, asks, mid, tickSize, last: last ?? mid, trades: executions };
   }
 
   function csvRows(text) {
@@ -158,12 +170,13 @@ const SnapshotData = (() => {
     }
 
     let last = origin;
-    function trade(side, remaining) {
+    function trade(side, remaining, trades) {
       while (remaining > 0 && side.queues.size > 1) {
         const tick = best(side);
         const queue = side.queues.get(tick);
         const filled = Math.min(remaining, queue[0]);
         last = tick;
+        trades.push({ price: tick / 100, size: filled, side: side.step === 1 ? "buy" : "sell" });
         remaining -= filled;
         queue[0] -= filled;
         if (queue[0] === 0) queue.shift();
@@ -177,11 +190,12 @@ const SnapshotData = (() => {
       .flatMap(([tick, queue]) => queue.map(size => ({ price: tick / 100, size })));
     return Array.from({ length: 300 }, (_, index) => {
       const events = Math.floor(random() * 6);
+      const trades = [];
       for (let event = 0; event < events; event++) {
         if (random() < .34) {
           const mid = (best(sides[0]) + best(sides[1])) / 2;
           const buyChance = .5 - Math.max(-.3, Math.min(.3, (mid - origin) / 100));
-          trade(random() < buyChance ? sides[1] : sides[0], orderSize());
+          trade(random() < buyChance ? sides[1] : sides[0], orderSize(), trades);
         } else {
           const side = random() < .5 ? 0 : 1;
           updateQuotes(sides[side], sides[1 - side]);
@@ -189,9 +203,32 @@ const SnapshotData = (() => {
       }
       return {
         index, timestamp: Date.UTC(2025, 0, 2, 14, 30, index),
-        bids: orders(sides[0]), asks: orders(sides[1]), last: last / 100
+        bids: orders(sides[0]), asks: orders(sides[1]), last: last / 100, tickSize: .01, trades
       };
     });
   }
-  return { parse, sample };
+  async function unpack({ day, fields, scale, tick, clockOffset }) {
+    if (fields !== 26 || !Number.isInteger(day.count) || day.count < 1 || !(scale > 0) || !(tick > 0)) {
+      throw new Error("Invalid historical replay metadata");
+    }
+    const bytes = Uint8Array.from(atob(day.gz), char => char.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    const records = new DataView(await new Response(stream).arrayBuffer());
+    if (records.byteLength !== day.count * fields * 2) throw new Error("Incomplete historical replay");
+    return Array.from({ length: day.count }, (_, index) => {
+      const field = position => records.getInt16((index * fields + position) * 2, true);
+      const price = position => field(position) / scale;
+      const levels = (priceStart, sizeStart) => Array.from({ length: 5 }, (_, level) =>
+        ({ price: price(priceStart + level), size: field(sizeStart + level) }))
+        .filter(level => level.price > 0 && level.size > 0);
+      const trades = [];
+      if (field(22) > 0) trades.push({ price: price(24), size: field(22), side: "buy" });
+      if (field(23) > 0) trades.push({ price: price(25), size: field(23), side: "sell" });
+      return normalize({
+        bids: levels(12, 17), asks: levels(2, 7), last: price(1), tickSize: tick, trades
+      }, index, field(0) + clockOffset);
+    });
+  }
+
+  return { parse, sample, normalize, unpack };
 })();

@@ -4,34 +4,47 @@ const path = require("node:path");
 const test = require("node:test");
 const vm = require("node:vm");
 
-function runApp() {
+function runApp(scripts) {
   const elements = new Map();
   const blocks = [];
   const labels = [];
+  const trades = [];
+  const callbacks = new Map();
+  let nextCallback = 0;
   let points;
   const canvas = {
     beginPath() { points = []; },
     moveTo(x, y) { points.push([x, y]); },
     lineTo(x, y) { points.push([x, y]); },
     fill() {
-      if (this.fillStyle === "#279879") blocks.push(points);
+      if (this.fillStyle === "#279879" && this.globalAlpha > .13) blocks.push(points);
+      if (["#9fdb59", "#e15472"].includes(this.fillStyle)) trades.push(points);
     },
     fillText(label) { labels.push(label); },
     measureText(label) { return { width: label.length * 7 }; },
     closePath() {},
     stroke() {},
     setTransform() {},
-    fillRect() {}
+    fillRect() {},
+    clearRect() {}
   };
   const context = vm.createContext({
     devicePixelRatio: 1,
-    clearInterval,
+    performance, atob, Blob, Response, DecompressionStream,
+    window: {},
+    requestAnimationFrame(callback) {
+      callbacks.set(++nextCallback, callback);
+      return nextCallback;
+    },
+    cancelAnimationFrame(id) { callbacks.delete(id); },
     ResizeObserver: class { observe() {} },
     document: {
+      addEventListener() {},
       getElementById(id) {
         if (!elements.has(id)) {
           elements.set(id, {
-            clientWidth: 1200, clientHeight: 600,
+            clientWidth: 1200, clientHeight: 600, value: id === "speed" ? "1" : "",
+            classList: { toggle() {} },
             getContext: () => canvas,
             addEventListener() {},
             setAttribute() {}
@@ -41,10 +54,15 @@ function runApp() {
       }
     }
   });
-  for (const name of ["data.js", "app.js"]) {
-    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "dist", name), "utf8"), context);
+  const sources = scripts ?? ["history.js", "data.js", "app.js"].map(name =>
+    fs.readFileSync(path.join(__dirname, "..", "dist", name), "utf8"));
+  for (const script of sources) vm.runInContext(script, context);
+  function tick(now) {
+    const queued = [...callbacks.values()];
+    callbacks.clear();
+    queued.forEach(callback => callback(now));
   }
-  return { run: code => vm.runInContext(code, context), blocks, labels };
+  return { run: code => vm.runInContext(code, context), blocks, labels, trades, elements, tick };
 }
 
 test("orders at the same price render as separate, vertically stacked blocks", () => {
@@ -101,4 +119,66 @@ test("the demo is reproducible and maintains valid two-sided books on the tick g
   assert.ok(hasSharedPrice);
   assert.ok(spreads.size > 1);
   assert.ok(lastPrices.size > 1);
+});
+
+test("the historical source loads offline, seeks and plays on the source market clock", async () => {
+  const { run, elements, tick } = runApp();
+  await run('window.OrderBook3D.setSource("real")');
+  assert.equal(run("frames.length"), 12467);
+  assert.equal(run("frames[cursor].tickSize"), .2);
+  assert.ok(run("frames.some(frame => frame.trades.length)"));
+  assert.match(elements.get("position").textContent, /^\d\d:\d\d:\d\d$/);
+  run("window.OrderBook3D.seek(50); window.OrderBook3D.setSpeed(2); togglePlayback()");
+  tick(0);
+  tick(500);
+  assert.equal(run("cursor"), 51);
+  run("window.OrderBook3D.pause()");
+  tick(1000);
+  assert.equal(run("cursor"), 51);
+});
+
+test("live snapshots validate before append and render active trade blocks", async () => {
+  const { run, trades, elements } = runApp();
+  trades.length = 0;
+  await run("window.OrderBook3D.useExternalFeed()");
+  const push = 'window.OrderBook3D.pushSnapshot({ bids: [[100, 1]], asks: [[101, 1]], mid: 100.5, ' +
+    'trades: [{price: 101, size: 4, side: "buy"}] })';
+  run(push);
+  assert.equal(elements.get("last").textContent, "100.5");
+  assert.equal(trades.length, 1);
+  assert.throws(() => run(push.replace('"buy"', '"bid"')), /Trade side/);
+  assert.equal(run("frames.length"), 1);
+  run(push);
+  assert.equal(run("cursor"), 1);
+  run("window.OrderBook3D.seek(0)");
+  run(push);
+  assert.equal(run("cursor"), 0);
+});
+
+test("small price moves stay inside the camera dead zone and larger moves follow", async () => {
+  const { run } = runApp();
+  await run("window.OrderBook3D.useExternalFeed()");
+  const push = price => run(`window.OrderBook3D.pushSnapshot({mid: ${price}, bids: [[99, 1]], asks: [[101, 1]]})`);
+  push(100);
+  push(100.1);
+  assert.equal(run("cameraPrice"), 100);
+  push(101);
+  assert.ok(run("cameraPrice") > 100 && run("cameraPrice") < 101);
+  run("settings.follow = false");
+  const before = run("cameraPrice");
+  push(102);
+  assert.equal(run("cameraPrice"), before);
+});
+
+test("standalone HTML contains the styles, license, and working offline replay", async () => {
+  const buildStandalone = require("../tools/build-standalone.cjs");
+  const html = buildStandalone();
+  assert.match(html, /<style>/);
+  assert.match(html, /MIT License/);
+  assert.doesNotMatch(html, /<script[^>]+src=|<link[^>]+stylesheet/);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(match => match[1]);
+  assert.equal(scripts.length, 3);
+  const { run } = runApp(scripts);
+  await run('window.OrderBook3D.setSource("real")');
+  assert.equal(run("frames.length"), 12467);
 });
